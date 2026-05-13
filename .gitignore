@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Downloaded dataset, not source code.
+data/
+
+# Checkpoints and logs generated during training; not source code.
+checkpoints/
+runs/
+
+reports/
+# External visualization reference repo; not used by the coursework pipeline.
+pytorch-cnn-visualizations/

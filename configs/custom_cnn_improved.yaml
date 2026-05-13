@@ -1,0 +1,39 @@
+experiment_name: custom_cnn_improved
+seed: 42
+deterministic: true
+
+data:
+  root: ./data
+  image_size: 128
+  batch_size: 32
+  num_workers: 4
+  val_split: 0.2
+  augmentation:
+    random_resized_crop: true
+    random_horizontal_flip: true
+    random_rotation: 15
+    color_jitter:
+      brightness: 0.3
+      contrast: 0.3
+      saturation: 0.3
+
+model:
+  type: custom
+  num_classes: 37
+  conv_layers:
+    - { out_channels: 32,  kernel_size: 3, padding: 1, batch_norm: true, pool: true }
+    - { out_channels: 64,  kernel_size: 3, padding: 1, batch_norm: true, pool: true }
+    - { out_channels: 128, kernel_size: 3, padding: 1, batch_norm: true, pool: true }
+    - { out_channels: 256, kernel_size: 3, padding: 1, batch_norm: true, pool: true }
+  fc_layers:
+    - { out_features: 512, dropout: 0.5 }
+
+training:
+  epochs: 30
+  optimizer:
+    type: Adam
+    lr: 0.001
+    weight_decay: 0.0001
+  scheduler:
+    type: CosineAnnealingLR
+    T_max: 30
