@@ -14,13 +14,15 @@ from sklearn.metrics import confusion_matrix
 
 
 class Trainer:
-    def __init__(self, model, train_loader, val_loader, config, device, class_names=None):
+    def __init__(self, model, train_loader, val_loader, config, device,
+                 class_names=None, run_id=None):
         self.model = model.to(device)
         self.train_loader = train_loader
         self.val_loader = val_loader
         self.config = config
         self.device = device
         self.class_names = list(class_names or [])
+        self.run_id = run_id or 'default'
 
         t_cfg = config['training']
         self.epochs = t_cfg['epochs']
@@ -30,12 +32,14 @@ class Trainer:
         self.ft_cfg = t_cfg.get('fine_tune', {})
 
         exp = config['experiment_name']
-        self.writer = SummaryWriter(log_dir=f'runs/{exp}')
+        self.log_dir = os.path.join('runs', exp, self.run_id)
+        self.checkpoint_dir = os.path.join('checkpoints', exp, self.run_id)
+        self.writer = SummaryWriter(log_dir=self.log_dir)
 
-        os.makedirs('checkpoints', exist_ok=True)
-        self.save_path = f'checkpoints/{exp}_best.pth'
-        self.history_path = f'checkpoints/{exp}_history.json'
-        self.config_path = f'checkpoints/{exp}_config.yaml'
+        os.makedirs(self.checkpoint_dir, exist_ok=True)
+        self.save_path = os.path.join(self.checkpoint_dir, 'best.pth')
+        self.history_path = os.path.join(self.checkpoint_dir, 'history.json')
+        self.config_path = os.path.join(self.checkpoint_dir, 'config.yaml')
         self.best_val_acc = 0.0
         self.history = {'train_loss': [], 'val_loss': [],
                         'train_acc': [], 'val_acc': [], 'lr': []}
@@ -51,6 +55,7 @@ class Trainer:
                                if p.requires_grad)
         self.writer.add_text('Config/yaml', f'```yaml\n{cfg_text}\n```', 0)
         self.writer.add_text('Model/summary', f'```\n{self.model}\n```', 0)
+        self.writer.add_text('Run/id', self.run_id, 0)
         self.writer.add_scalar('Params/total', total_params, 0)
         self.writer.add_scalar('Params/trainable', trainable_params, 0)
 
@@ -157,6 +162,7 @@ class Trainer:
             'config': self.config,
             'class_names': self.class_names,
             'history': self.history,
+            'run_id': self.run_id,
         }
         torch.save(payload, self.save_path)
 
@@ -206,4 +212,5 @@ class Trainer:
         self.writer.close()
         print(f"\nTraining complete. Best val acc: {self.best_val_acc:.2f}%")
         print(f"Model saved to {self.save_path}")
+        print(f"TensorBoard logs saved to {self.log_dir}")
         return self.history

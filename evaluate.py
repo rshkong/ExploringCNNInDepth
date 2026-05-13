@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 
 import matplotlib
 
@@ -23,6 +24,19 @@ def _load_checkpoint(path, device):
     if isinstance(ckpt, dict) and 'model_state_dict' in ckpt:
         return ckpt
     return {'model_state_dict': ckpt}
+
+
+def _resolve_run_id(exp, run_id):
+    if run_id:
+        return run_id
+
+    root = Path('checkpoints') / exp
+    if not root.exists():
+        raise FileNotFoundError(f"No checkpoint directory found: {root}")
+    runs = [p for p in root.iterdir() if p.is_dir() and (p / 'best.pth').exists()]
+    if not runs:
+        raise FileNotFoundError(f"No checkpoint runs found under {root}")
+    return max(runs, key=lambda p: (p / 'best.pth').stat().st_mtime).name
 
 
 def _plot_confusion_matrix(cm, class_names, title):
@@ -58,13 +72,14 @@ def _plot_history(history, exp):
     return fig
 
 
-def evaluate(config_path):
+def evaluate(config_path, run_id=None):
     with open(config_path) as f:
         config = yaml.safe_load(f)
 
     exp = config['experiment_name']
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    ckpt_path = f'checkpoints/{exp}_best.pth'
+    run_id = _resolve_run_id(exp, run_id)
+    ckpt_path = Path('checkpoints') / exp / run_id / 'best.pth'
     checkpoint = _load_checkpoint(ckpt_path, device)
 
     if checkpoint.get('config'):
@@ -92,17 +107,18 @@ def evaluate(config_path):
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)
     acc = 100.0 * (all_preds == all_labels).sum() / len(all_labels)
-    print(f"\n{exp}  -  Validation Accuracy: {acc:.2f}%\n")
+    print(f"\n{exp} / {run_id}  -  Validation Accuracy: {acc:.2f}%\n")
 
-    os.makedirs('results', exist_ok=True)
-    writer = SummaryWriter(log_dir=f'runs/{exp}')
+    result_dir = Path('results') / exp / run_id
+    result_dir.mkdir(parents=True, exist_ok=True)
+    writer = SummaryWriter(log_dir=str(Path('runs') / exp / run_id))
 
     # ---- confusion matrix ----
     labels = list(range(len(class_names)))
     cm = confusion_matrix(all_labels, all_preds, labels=labels)
     fig = _plot_confusion_matrix(
         cm, class_names, f'{exp} - Confusion Matrix  (Acc {acc:.2f}%)')
-    fig.savefig(f'results/{exp}_confusion_matrix.png', dpi=150)
+    fig.savefig(result_dir / 'confusion_matrix.png', dpi=150)
     writer.add_figure('Evaluation/confusion_matrix', fig, 0)
     plt.close(fig)
 
@@ -112,11 +128,11 @@ def evaluate(config_path):
     print(report)
     writer.add_text('Evaluation/classification_report',
                     f'```\n{report}\n```', 0)
-    with open(f'results/{exp}_classification_report.txt', 'w') as f:
+    with open(result_dir / 'classification_report.txt', 'w') as f:
         f.write(report)
 
     # ---- training curves ----
-    hist_path = f'checkpoints/{exp}_history.json'
+    hist_path = Path('checkpoints') / exp / run_id / 'history.json'
     history = checkpoint.get('history')
     if not history and os.path.exists(hist_path):
         with open(hist_path) as f:
@@ -124,16 +140,18 @@ def evaluate(config_path):
 
     if history:
         fig = _plot_history(history, exp)
-        fig.savefig(f'results/{exp}_training_curves.png', dpi=150)
+        fig.savefig(result_dir / 'training_curves.png', dpi=150)
         writer.add_figure('Evaluation/training_curves', fig, 0)
         plt.close(fig)
 
     writer.close()
-    print(f"Results saved to results/{exp}_*.png")
+    print(f"Results saved to {result_dir}")
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=str, required=True)
+    parser.add_argument('--run-id', type=str, default=None,
+                        help='Run id to evaluate. Defaults to the latest run.')
     args = parser.parse_args()
-    evaluate(args.config)
+    evaluate(args.config, args.run_id)

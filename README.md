@@ -4,7 +4,6 @@ PyTorch coursework code for Oxford-IIIT Pet image classification. The project tr
 
 - a custom CNN from scratch;
 - a ResNet18 transfer-learning model;
-- an improved custom CNN experiment with stronger augmentation, weight decay, and LR scheduling.
 - a PyramidNet model adapted to 224x224 Oxford-IIIT Pet inputs and 37 classes.
 
 ## Setup
@@ -17,23 +16,42 @@ pip install -r requirements.txt
 
 ```bash
 python train.py --config configs/custom_cnn.yaml
-python train.py --config configs/custom_cnn_improved.yaml
 python train.py --config configs/resnet18_transfer.yaml
 python train.py --config configs/pyramidnet.yaml
 ```
 
-The dataset is downloaded automatically to `data/`. Best checkpoints and config snapshots are saved to `checkpoints/`.
+The dataset is downloaded automatically to `data/`. Each training run gets its own id. Logs and checkpoints are saved to:
+
+```text
+runs/<experiment_name>/<run_id>/
+checkpoints/<experiment_name>/<run_id>/
+```
+
+You can set the run id manually:
+
+```bash
+python train.py --config configs/custom_cnn.yaml --run-id aug_01
+```
 
 ## Evaluate
 
 ```bash
 python evaluate.py --config configs/custom_cnn.yaml
-python evaluate.py --config configs/custom_cnn_improved.yaml
 python evaluate.py --config configs/resnet18_transfer.yaml
 python evaluate.py --config configs/pyramidnet.yaml
 ```
 
-Evaluation writes confusion matrices, classification reports, and training curves to `results/`.
+By default, evaluation uses the latest run for that experiment. To evaluate a specific run:
+
+```bash
+python evaluate.py --config configs/custom_cnn.yaml --run-id aug_01
+```
+
+Evaluation writes confusion matrices, classification reports, and training curves to:
+
+```text
+results/<experiment_name>/<run_id>/
+```
 
 ## TensorBoard
 

@@ -1,26 +1,39 @@
 experiment_name: custom_cnn_baseline
 seed: 42
-deterministic: true
+deterministic: false
 
 data:
   root: ./data
-  image_size: 128
+  image_size: 224
+  train_resize: [256, 256]
+  val_resize: 256
   batch_size: 32
   num_workers: 4
   val_split: 0.2
   augmentation:
+    random_resized_crop:
+      scale: [0.8, 1.0]
     random_horizontal_flip: true
+    random_rotation: 10
+    color_jitter:
+      brightness: 0.2
+    random_affine:
+      translate: [0.1, 0.1]
 
 model:
   type: custom
   num_classes: 37
-  conv_layers:
-    - { out_channels: 32,  kernel_size: 3, padding: 1, batch_norm: true, pool: true }
-    - { out_channels: 64,  kernel_size: 3, padding: 1, batch_norm: true, pool: true }
-    - { out_channels: 128, kernel_size: 3, padding: 1, batch_norm: true, pool: true }
-    - { out_channels: 256, kernel_size: 3, padding: 1, batch_norm: true, pool: true }
+
+  feature_extractor_blocks:
+    - { channels: 64, num_convs: 2, dropout: 0.25 }
+    - { channels: 128, num_convs: 2, dropout: 0.25 }
+    - { channels: 256, num_convs: 2, dropout: 0.25 }
+    - { channels: 512, num_convs: 2, dropout: 0.25 }
+
+  avgpool_size: [7, 7]
   fc_layers:
-    - { out_features: 512, dropout: 0.5 }
+    - { out_features: 2048, dropout: 0.5 }
+    - { out_features: 1024, dropout: 0.5 }
 
 training:
   epochs: 30

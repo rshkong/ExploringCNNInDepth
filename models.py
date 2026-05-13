@@ -9,36 +9,48 @@ class CustomCNN(nn.Module):
     def __init__(self, model_cfg):
         super().__init__()
         in_ch = 3
-        blocks = []
-        for layer in model_cfg['conv_layers']:
-            out_ch = layer['out_channels']
-            blocks.append(nn.Conv2d(in_ch, out_ch,
-                                    kernel_size=layer.get('kernel_size', 3),
-                                    padding=layer.get('padding', 1)))
-            if layer.get('batch_norm'):
-                blocks.append(nn.BatchNorm2d(out_ch))
-            blocks.append(nn.ReLU(inplace=True))
-            if layer.get('pool'):
-                blocks.append(nn.MaxPool2d(2, 2))
-            in_ch = out_ch
+        # feature extractor
+        features = []
+        for block in model_cfg.get('feature_extractor_blocks', []):
+            out_ch = block['channels']
+            num_convs = block.get('num_convs', 2)
+            
+            # each block has several Conv+BN+ReLU layers
+            for _ in range(num_convs):
+                features.append(nn.Conv2d(in_ch, out_ch, kernel_size=3, padding=1))
+                features.append(nn.BatchNorm2d(out_ch))
+                features.append(nn.ReLU(inplace=True))
+                in_ch = out_ch
+            
+            # each block ends with pooling and Dropout
+            features.append(nn.MaxPool2d(2))
+            if block.get('dropout', 0) > 0:
+                features.append(nn.Dropout2d(block['dropout']))
 
-        self.features = nn.Sequential(*blocks)
-        self.avgpool = nn.AdaptiveAvgPool2d((4, 4))
+        self.features = nn.Sequential(*features)
+        
+        # Adaptive pooling to a fixed size (e.g., 4x4) before the classifier
+        avgpool_size = model_cfg.get('avgpool_size', (4, 4))
+        avgpool_size = tuple(avgpool_size) if isinstance(avgpool_size, list) else avgpool_size
+        self.avgpool = nn.AdaptiveAvgPool2d(avgpool_size)
 
-        fc = []
-        fc_in = in_ch * 4 * 4
-        for fc_cfg in model_cfg['fc_layers']:
-            fc.append(nn.Linear(fc_in, fc_cfg['out_features']))
-            fc.append(nn.ReLU(inplace=True))
+        # 3. fully connected layers as classifier
+        fc_layers = []
+        fc_in = in_ch * avgpool_size[0] * avgpool_size[1]
+        for fc_cfg in model_cfg.get('fc_layers', []):
+            fc_layers.append(nn.Linear(fc_in, fc_cfg['out_features']))
+            fc_layers.append(nn.ReLU(inplace=True))
             if fc_cfg.get('dropout', 0) > 0:
-                fc.append(nn.Dropout(fc_cfg['dropout']))
+                fc_layers.append(nn.Dropout(fc_cfg['dropout']))
             fc_in = fc_cfg['out_features']
-        fc.append(nn.Linear(fc_in, model_cfg['num_classes']))
-        self.classifier = nn.Sequential(*fc)
+            
+        fc_layers.append(nn.Linear(fc_in, model_cfg.get('num_classes', 37)))
+        self.classifier = nn.Sequential(*fc_layers)
 
         self._init_weights()
 
     def _init_weights(self):
+        # He initialization for Conv layers, and standard initialization for BatchNorm and Linear layers
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
@@ -53,8 +65,8 @@ class CustomCNN(nn.Module):
         x = self.features(x)
         x = self.avgpool(x)
         x = torch.flatten(x, 1)
-        return self.classifier(x)
-
+        x = self.classifier(x)
+        return x
 #==============PyramidNet ==============
 class ShakeDrop(nn.Module):
     def __init__(self, p_drop=0.5, alpha_range=(-1, 1)):

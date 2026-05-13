@@ -1,15 +1,18 @@
 experiment_name: pyramidnet
 seed: 42
-deterministic: true
+deterministic: false
 
 data:
   root: ./data
   image_size: 224
+  train_resize: [256, 256]
+  val_resize: 256
   batch_size: 8
   num_workers: 4
   val_split: 0.2
   augmentation:
-    random_resized_crop: true
+    random_resized_crop:
+      scale: [0.8, 1.0]
     random_horizontal_flip: true
     random_rotation: 15
     color_jitter:
@@ -25,7 +28,7 @@ model:
   stem: imagenet
 
 training:
-  epochs: 80
+  epochs: 150
   optimizer:
     type: SGD
     lr: 0.01
@@ -34,4 +37,4 @@ training:
     weight_decay: 0.0005
   scheduler:
     type: CosineAnnealingLR
-    T_max: 80
+    T_max: 150

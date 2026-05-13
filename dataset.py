@@ -8,34 +8,76 @@ IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
 
-def _build_transforms(data_cfg, train=True):
-    size = data_cfg['image_size']
-    aug = data_cfg.get('augmentation', {}) if train else {}
+def _as_tuple(value):
+    return tuple(value) if isinstance(value, list) else value
 
-    t = []
-    if train and aug.get('random_resized_crop'):
-        t.append(transforms.RandomResizedCrop(size, scale=(0.8, 1.0)))
-    elif train:
-        t.append(transforms.Resize((size, size)))
+
+def _train_resize_crop(data_cfg, aug):
+    size = data_cfg['image_size']
+    transforms_list = []
+    train_resize = data_cfg.get('train_resize')
+
+    if train_resize:
+        transforms_list.append(transforms.Resize(_as_tuple(train_resize)))
+
+    crop_cfg = aug.get('random_resized_crop')
+    if crop_cfg:
+        transforms_list.append(transforms.RandomResizedCrop(
+            size,
+            scale=tuple(crop_cfg.get('scale', (0.8, 1.0))),
+            ratio=tuple(crop_cfg.get('ratio', (0.75, 1.3333333333333333))),
+        ))
+    elif train_resize:
+        transforms_list.append(transforms.CenterCrop(size))
     else:
-        resize_size = data_cfg.get('resize_size', int(size * 1.15))
-        t += [transforms.Resize(resize_size), transforms.CenterCrop(size)]
+        transforms_list.append(transforms.Resize((size, size)))
+
+    return transforms_list
+
+
+def _val_resize_crop(data_cfg):
+    size = data_cfg['image_size']
+    val_resize = data_cfg['val_resize']
+    return [transforms.Resize(_as_tuple(val_resize)), transforms.CenterCrop(size)]
+
+
+def _augmentation_transforms(aug):
+    transforms_list = []
 
     if aug.get('random_horizontal_flip'):
-        t.append(transforms.RandomHorizontalFlip())
+        transforms_list.append(transforms.RandomHorizontalFlip())
     if aug.get('random_rotation'):
-        t.append(transforms.RandomRotation(aug['random_rotation']))
+        transforms_list.append(transforms.RandomRotation(aug['random_rotation']))
     if aug.get('color_jitter'):
         cj = aug['color_jitter']
-        t.append(transforms.ColorJitter(
+        transforms_list.append(transforms.ColorJitter(
             brightness=cj.get('brightness', 0),
             contrast=cj.get('contrast', 0),
             saturation=cj.get('saturation', 0),
             hue=cj.get('hue', 0),
         ))
+    if aug.get('random_affine'):
+        affine = aug['random_affine']
+        transforms_list.append(transforms.RandomAffine(
+            degrees=affine.get('degrees', 0),
+            translate=tuple(affine['translate']) if affine.get('translate') else None,
+            scale=tuple(affine['scale']) if affine.get('scale') else None,
+            shear=affine.get('shear'),
+        ))
 
-    t += [transforms.ToTensor(), transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)]
-    return transforms.Compose(t)
+    return transforms_list
+
+
+def _build_transforms(data_cfg, train=True):
+    aug = data_cfg.get('augmentation', {}) if train else {}
+
+    transform_list = _train_resize_crop(data_cfg, aug) if train else _val_resize_crop(data_cfg)
+    transform_list += _augmentation_transforms(aug)
+    transform_list += [
+        transforms.ToTensor(),
+        transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+    ]
+    return transforms.Compose(transform_list)
 
 
 def get_dataloaders(config):
