@@ -2,6 +2,7 @@ import math
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torchvision.models as models
 
 
@@ -246,6 +247,139 @@ class PyramidNet(nn.Module):
         out = self.final_group(out)
         return out
 
+#==============CoarseToFineNet ==============
+
+def _conv_bn_relu(in_ch, out_ch, kernel_size=3, stride=1, padding=1):
+    return nn.Sequential(
+        nn.Conv2d(in_ch, out_ch, kernel_size, stride, padding, bias=False),
+        nn.BatchNorm2d(out_ch),
+        nn.ReLU(inplace=True),
+    )
+
+
+class CoarseToFineNet(nn.Module):
+    """Dual-branch network with per-channel dynamic spatial attention.
+
+    Detail branch  – preserves spatial resolution for fine-grained features.
+    Context branch – aggressive down-sampling for coarse semantics.
+
+    Each channel of the context output serves as a data-dependent spatial
+    kernel. All context kernels query every detail channel of the same sample,
+    and the summed responses produce per-channel spatial attention maps.
+    """
+
+    def __init__(self, cfg):
+        super().__init__()
+        num_classes = cfg['num_classes']
+        stem_ch = cfg.get('stem_channels', 64)
+        detail_chs = cfg.get('detail_channels', [128, 256])
+        context_chs = cfg.get('context_channels', [128, 256])
+        ctx_pool = cfg.get('context_pool_size', 5)
+        refine_chs = cfg.get('refine_channels', [512])
+        dropout = cfg.get('dropout', 0.5)
+
+        # ---- shared stem ----
+        self.stem = nn.Sequential(
+            _conv_bn_relu(3, stem_ch, 3, stride=2, padding=1),
+            _conv_bn_relu(stem_ch, stem_ch, 3, stride=1, padding=1),
+        )
+
+        # ---- detail branch (moderate down-sampling) ----
+        detail_layers = []
+        in_ch = stem_ch
+        for ch in detail_chs:
+            detail_layers.append(_conv_bn_relu(in_ch, ch))
+            detail_layers.append(_conv_bn_relu(ch, ch))
+            detail_layers.append(nn.MaxPool2d(2))
+            in_ch = ch
+        self.detail_branch = nn.Sequential(*detail_layers)
+
+        # ---- context branch (aggressive down-sampling) ----
+        context_layers = []
+        in_ch = stem_ch
+        for ch in context_chs:
+            context_layers.append(_conv_bn_relu(in_ch, ch))
+            context_layers.append(_conv_bn_relu(ch, ch))
+            context_layers.append(nn.MaxPool2d(3, stride=2, padding=1))
+            in_ch = ch
+        context_layers.append(nn.AdaptiveAvgPool2d(ctx_pool))
+        self.context_branch = nn.Sequential(*context_layers)
+
+        # ---- refinement head ----
+        refine_layers = []
+        in_ch = detail_chs[-1]
+        for ch in refine_chs:
+            refine_layers.append(_conv_bn_relu(in_ch, ch))
+            in_ch = ch
+        refine_layers.append(nn.AdaptiveAvgPool2d(1))
+        refine_layers.append(nn.Flatten())
+        refine_layers.append(nn.Dropout(dropout))
+        refine_layers.append(nn.Linear(in_ch, num_classes))
+        self.refine_head = nn.Sequential(*refine_layers)
+
+        self._init_weights()
+
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out',
+                                        nonlinearity='relu')
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.constant_(m.weight, 1)
+                nn.init.constant_(m.bias, 0)
+            elif isinstance(m, nn.Linear):
+                nn.init.kaiming_normal_(m.weight)
+                nn.init.constant_(m.bias, 0)
+
+    @staticmethod
+    def _dynamic_attention(detail, context):
+        """Per-channel spatial attention via sample-wise dynamic convolution.
+
+        Args:
+            detail:  (B, C_detail, H, W) – fine-grained feature map
+            context: (B, C_context, h, w) – each channel is a small conv kernel
+
+        Returns:
+            attention weights (B, C_detail, H, W) from a spatial softmax per
+            detail channel.
+        """
+        B, C_detail, H, W = detail.shape
+        C_context = context.shape[1]
+        h, w = context.shape[2:]
+
+        # Use every context channel as a query kernel for every detail channel
+        # of the same sample, then sum the query responses. Centering prevents
+        # ReLU-positive kernels from degenerating into simple local averaging.
+        context = context - context.mean(dim=(-2, -1), keepdim=True)
+        context_kernel = context.sum(dim=1, keepdim=True)
+        context_kernel = context_kernel / math.sqrt(max(C_context * h * w, 1))
+
+        # Grouped depthwise conv over the whole batch at once. Each sample has
+        # one dynamic kernel, repeated across all of its detail channels.
+        detail_flat = detail.reshape(1, B * C_detail, H, W)
+        kernel = context_kernel.repeat_interleave(C_detail, dim=0)
+        response = F.conv2d(detail_flat, kernel,
+                            padding=(h // 2, w // 2),
+                            groups=B * C_detail)
+
+        # trim to match detail spatial size (when h or w is even)
+        response = response[:, :, :H, :W]
+        response = response.reshape(B, C_detail, H, W)
+
+        attn = F.softmax(response.flatten(2), dim=-1).reshape(B, C_detail, H, W)
+        # Keep multiplicative gating near the original feature scale.
+        return attn * (H * W)
+
+    def forward(self, x):
+        stem = self.stem(x)
+        detail = self.detail_branch(stem)
+        context = self.context_branch(stem)
+        attn = self._dynamic_attention(detail, context)
+        attended = detail * attn
+        out = self.refine_head(attended)
+        return out
+
+
 #===================Transfer Learning =================
 _BACKBONE_BUILDERS = {
     'resnet18':     lambda w: models.resnet18(weights=w),
@@ -282,6 +416,9 @@ def build_model(config):
             num_classes=cfg['num_classes'],
             stem=cfg.get('stem', 'cifar'),
         )
+
+    if cfg['type'] == 'coarse_to_fine':
+        return CoarseToFineNet(cfg)
 
     if cfg['type'] == 'transfer':
         name = cfg['backbone']
