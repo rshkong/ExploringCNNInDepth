@@ -39,7 +39,7 @@ model:
     - conv_ch: 128
       conv_blocks: 2
       detail_ch: 128
-      context_ch: 128
+      context_ch: 64
       detail_size: 28
       context_size: 5
       attention_scale_init: 1.0
@@ -47,7 +47,7 @@ model:
     - conv_ch: 256
       conv_blocks: 2
       detail_ch: 256
-      context_ch: 256
+      context_ch: 64
       detail_size: 14
       context_size: 5
       attention_scale_init: 1.0
