@@ -1,0 +1,8 @@
+{
+  "experiment": "resnet18_transfer",
+  "run_id": "20260513-224808",
+  "split": "test",
+  "loss": 0.40328723383911563,
+  "accuracy": 87.81684382665577,
+  "num_examples": 3669
+}

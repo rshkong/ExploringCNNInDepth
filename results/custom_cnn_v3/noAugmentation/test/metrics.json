@@ -1,0 +1,8 @@
+{
+  "experiment": "custom_cnn_v3",
+  "run_id": "noAugmentation",
+  "split": "test",
+  "loss": 3.353511051444144,
+  "accuracy": 32.05233033524121,
+  "num_examples": 3669
+}

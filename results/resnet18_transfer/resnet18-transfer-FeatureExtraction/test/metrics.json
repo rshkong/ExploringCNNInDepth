@@ -1,0 +1,8 @@
+{
+  "experiment": "resnet18_transfer",
+  "run_id": "resnet18-transfer-FeatureExtraction",
+  "split": "test",
+  "loss": 0.42411449296122256,
+  "accuracy": 87.43526846552194,
+  "num_examples": 3669
+}

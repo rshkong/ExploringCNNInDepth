@@ -118,3 +118,39 @@ def get_dataloaders(config):
 
     class_names = ds_train.classes
     return train_loader, val_loader, len(class_names), class_names
+
+
+def get_eval_loader(config, split='val'):
+    if split not in {'val', 'test'}:
+        raise ValueError(f"split must be 'val' or 'test', got {split}")
+
+    data_cfg = config['data']
+    seed = config.get('seed', 42)
+    bs = data_cfg['batch_size']
+    nw = data_cfg.get('num_workers', 2)
+    root = data_cfg.get('root', './data')
+    eval_tf = _build_transforms(data_cfg, train=False)
+
+    if split == 'test':
+        dataset = datasets.OxfordIIITPet(
+            root=root, split='test', target_types='category',
+            download=True, transform=eval_tf,
+        )
+    else:
+        ds_val = datasets.OxfordIIITPet(
+            root=root, split='trainval', target_types='category',
+            download=True, transform=eval_tf,
+        )
+        total = len(ds_val)
+        val_size = int(total * data_cfg.get('val_split', 0.2))
+        split_gen = torch.Generator().manual_seed(seed)
+        idx = torch.randperm(total, generator=split_gen).tolist()
+        dataset = Subset(ds_val, idx[:val_size])
+
+    loader = DataLoader(
+        dataset,
+        batch_size=bs, shuffle=False, num_workers=nw, pin_memory=True,
+        worker_init_fn=seed_worker,
+    )
+    class_names = dataset.dataset.classes if isinstance(dataset, Subset) else dataset.classes
+    return loader, len(class_names), class_names

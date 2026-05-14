@@ -10,11 +10,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 import torch
+import torch.nn as nn
 import yaml
 from sklearn.metrics import classification_report, confusion_matrix
 from torch.utils.tensorboard import SummaryWriter
 
-from dataset import get_dataloaders
+from dataset import get_eval_loader
 from models import build_model
 from utils import seed_everything
 
@@ -72,7 +73,7 @@ def _plot_history(history, exp):
     return fig
 
 
-def evaluate(config_path, run_id=None):
+def evaluate(config_path, run_id=None, split='val'):
     with open(config_path) as f:
         config = yaml.safe_load(f)
 
@@ -89,27 +90,39 @@ def evaluate(config_path, run_id=None):
     seed_everything(config.get('seed', 42),
                     deterministic=config.get('deterministic', True))
 
-    _, val_loader, num_classes, class_names = get_dataloaders(config)
+    eval_loader, num_classes, class_names = get_eval_loader(config, split)
     config['model']['num_classes'] = num_classes
     class_names = checkpoint.get('class_names') or class_names
+
+    if config['model'].get('type') == 'transfer':
+        config['model']['pretrained'] = False
 
     model = build_model(config)
     model.load_state_dict(checkpoint['model_state_dict'])
     model.to(device).eval()
 
     all_preds, all_labels = [], []
+    criterion = nn.CrossEntropyLoss()
+    total_loss, total = 0.0, 0
     with torch.no_grad():
-        for inputs, labels in val_loader:
-            out = model(inputs.to(device))
+        for inputs, labels in eval_loader:
+            inputs = inputs.to(device)
+            labels_device = labels.to(device)
+            out = model(inputs)
+            loss = criterion(out, labels_device)
+            total_loss += loss.item() * inputs.size(0)
+            total += labels.size(0)
             all_preds.extend(out.argmax(1).cpu().numpy())
             all_labels.extend(labels.numpy())
 
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)
     acc = 100.0 * (all_preds == all_labels).sum() / len(all_labels)
-    print(f"\n{exp} / {run_id}  -  Validation Accuracy: {acc:.2f}%\n")
+    avg_loss = total_loss / total
+    print(f"\n{exp} / {run_id}  -  {split} Loss: {avg_loss:.4f}  "
+          f"Accuracy: {acc:.2f}%\n")
 
-    result_dir = Path('results') / exp / run_id
+    result_dir = Path('results') / exp / run_id / split
     result_dir.mkdir(parents=True, exist_ok=True)
     writer = SummaryWriter(log_dir=str(Path('runs') / exp / run_id))
 
@@ -117,19 +130,29 @@ def evaluate(config_path, run_id=None):
     labels = list(range(len(class_names)))
     cm = confusion_matrix(all_labels, all_preds, labels=labels)
     fig = _plot_confusion_matrix(
-        cm, class_names, f'{exp} - Confusion Matrix  (Acc {acc:.2f}%)')
+        cm, class_names,
+        f'{exp} / {run_id} - {split} Confusion Matrix  (Acc {acc:.2f}%)')
     fig.savefig(result_dir / 'confusion_matrix.png', dpi=150)
-    writer.add_figure('Evaluation/confusion_matrix', fig, 0)
+    writer.add_figure(f'Evaluation/{split}_confusion_matrix', fig, 0)
     plt.close(fig)
 
     # ---- classification report ----
     report = classification_report(all_labels, all_preds, labels=labels,
                                    target_names=class_names, zero_division=0)
     print(report)
-    writer.add_text('Evaluation/classification_report',
+    writer.add_text(f'Evaluation/{split}_classification_report',
                     f'```\n{report}\n```', 0)
     with open(result_dir / 'classification_report.txt', 'w') as f:
         f.write(report)
+    with open(result_dir / 'metrics.json', 'w') as f:
+        json.dump({
+            'experiment': exp,
+            'run_id': run_id,
+            'split': split,
+            'loss': avg_loss,
+            'accuracy': acc,
+            'num_examples': int(len(all_labels)),
+        }, f, indent=2)
 
     # ---- training curves ----
     hist_path = Path('checkpoints') / exp / run_id / 'history.json'
@@ -153,5 +176,7 @@ if __name__ == '__main__':
     parser.add_argument('--config', type=str, required=True)
     parser.add_argument('--run-id', type=str, default=None,
                         help='Run id to evaluate. Defaults to the latest run.')
+    parser.add_argument('--split', choices=['val', 'test'], default='val',
+                        help='Evaluation split. Use test for the official test set.')
     args = parser.parse_args()
-    evaluate(args.config, args.run_id)
+    evaluate(args.config, args.run_id, args.split)

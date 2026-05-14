@@ -1,0 +1,8 @@
+{
+  "experiment": "resnet18_scratch",
+  "run_id": "resnet18_scratch_150",
+  "split": "test",
+  "loss": 1.8540111983235052,
+  "accuracy": 60.01635322976288,
+  "num_examples": 3669
+}

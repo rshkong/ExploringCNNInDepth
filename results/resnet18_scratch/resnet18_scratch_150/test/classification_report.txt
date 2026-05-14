@@ -1,0 +1,43 @@
+                            precision    recall  f1-score   support
+
+                Abyssinian       0.58      0.53      0.55        98
+          American Bulldog       0.48      0.54      0.51       100
+ American Pit Bull Terrier       0.39      0.24      0.30       100
+              Basset Hound       0.59      0.57      0.58       100
+                    Beagle       0.52      0.54      0.53       100
+                    Bengal       0.59      0.64      0.62       100
+                    Birman       0.62      0.66      0.64       100
+                    Bombay       0.71      0.68      0.70        88
+                     Boxer       0.48      0.58      0.52        99
+         British Shorthair       0.54      0.61      0.57       100
+                 Chihuahua       0.63      0.36      0.46       100
+              Egyptian Mau       0.68      0.75      0.71        97
+    English Cocker Spaniel       0.48      0.32      0.38       100
+            English Setter       0.44      0.49      0.46       100
+        German Shorthaired       0.58      0.73      0.65       100
+            Great Pyrenees       0.59      0.70      0.64       100
+                  Havanese       0.59      0.67      0.63       100
+             Japanese Chin       0.80      0.77      0.79       100
+                  Keeshond       0.65      0.80      0.71        99
+                Leonberger       0.66      0.76      0.71       100
+                Maine Coon       0.59      0.47      0.53       100
+        Miniature Pinscher       0.72      0.55      0.63       100
+              Newfoundland       0.63      0.68      0.65       100
+                   Persian       0.50      0.68      0.57       100
+                Pomeranian       0.67      0.76      0.71       100
+                       Pug       0.84      0.76      0.80       100
+                   Ragdoll       0.51      0.47      0.49       100
+              Russian Blue       0.60      0.53      0.56       100
+             Saint Bernard       0.71      0.72      0.72       100
+                   Samoyed       0.79      0.83      0.81       100
+          Scottish Terrier       0.58      0.68      0.63        99
+                 Shiba Inu       0.63      0.67      0.65       100
+                   Siamese       0.71      0.51      0.59       100
+                    Sphynx       0.60      0.61      0.60       100
+Staffordshire Bull Terrier       0.32      0.26      0.29        89
+           Wheaten Terrier       0.46      0.46      0.46       100
+         Yorkshire Terrier       0.75      0.61      0.67       100
+
+                  accuracy                           0.60      3669
+                 macro avg       0.60      0.60      0.59      3669
+              weighted avg       0.60      0.60      0.60      3669

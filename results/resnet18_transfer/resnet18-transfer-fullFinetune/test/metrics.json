@@ -1,0 +1,8 @@
+{
+  "experiment": "resnet18_transfer",
+  "run_id": "resnet18-transfer-fullFinetune",
+  "split": "test",
+  "loss": 0.4436758852445257,
+  "accuracy": 88.19841918778958,
+  "num_examples": 3669
+}
