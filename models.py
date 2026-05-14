@@ -385,6 +385,61 @@ class CoarseToFineNet(nn.Module):
         # Keep multiplicative gating near the original feature scale.
         return attn * (H * W)
 
+    @staticmethod
+    def _dynamic_attention_v2(detail, context, head_reduce, channel_mix,
+                              temperature=2.0):
+        """Multi-head dynamic convolution driven by context channels.
+
+        Each context channel is treated as one head-specific spatial kernel.
+        For every head, the dynamic spatial kernel is combined with a learned
+        1x1 channel projection that maps C detail channels to C / heads
+        channels. Head logits are concatenated back to C channels, mixed by a
+        1x1 convolution, and converted to spatial attention weights.
+        """
+        B, C_detail, H, W = detail.shape
+        heads = context.shape[1]
+        h, w = context.shape[2:]
+
+        if C_detail % heads != 0:
+            raise ValueError(
+                f'detail channels ({C_detail}) must be divisible by '
+                f'context heads ({heads}) for dynamic_attention_v2'
+            )
+        invalid_reduce = (
+            head_reduce.in_channels != C_detail or
+            head_reduce.out_channels != C_detail
+        )
+        if invalid_reduce:
+            raise ValueError('head_reduce must be a 1x1 conv with C -> C')
+
+        channels_per_head = C_detail // heads
+        context = context - context.mean(dim=(-2, -1), keepdim=True)
+        context = context / math.sqrt(max(C_detail * h * w, 1))
+
+        reduce_weight = head_reduce.weight.reshape(
+            heads, channels_per_head, C_detail, 1, 1)
+        dynamic_kernel = (
+            reduce_weight.unsqueeze(0) *
+            context[:, :, None, None, :, :]
+        )
+        dynamic_kernel = dynamic_kernel.reshape(
+            B * C_detail, C_detail, h, w)
+
+        detail_flat = detail.reshape(1, B * C_detail, H, W)
+        response = F.conv2d(detail_flat, dynamic_kernel,
+                            padding=(h // 2, w // 2), groups=B)
+
+        logits = response[:, :, :H, :W].reshape(B, C_detail, H, W)
+        logits = channel_mix(logits)
+        logits = logits - logits.mean(dim=(-2, -1), keepdim=True)
+        logits_std = logits.std(dim=(-2, -1), keepdim=True,
+                                unbiased=False)
+        logits = logits / logits_std.clamp_min(1e-6)
+        logits = logits / temperature
+
+        attn = F.softmax(logits.flatten(2), dim=-1).reshape(B, C_detail, H, W)
+        return attn * (H * W)
+
     def forward(self, x):
         stem = self.stem(x)
         detail = self.detail_branch(stem)
@@ -478,8 +533,12 @@ class ConvAttnBlock(nn.Module):
     """Residual detail/context branches followed by dynamic spatial attention."""
 
     def __init__(self, in_ch, detail_ch, context_ch, detail_size, context_size,
-                 attention_scale_init=1.0, attention_temperature=2.0):
+                 attention_version='v1', attention_scale_init=1.0,
+                 attention_temperature=2.0):
         super().__init__()
+        if attention_version not in {'v1', 'v2'}:
+            raise ValueError(f'Unknown attention_version: {attention_version}')
+
         self.detail_branch = ResidualDownsampleBranch(
             in_ch, detail_ch, pool_kernel=2, pool_stride=2,
             output_size=detail_size)
@@ -489,13 +548,32 @@ class ConvAttnBlock(nn.Module):
         )
         self.attn_scale = nn.Parameter(
             torch.tensor(float(attention_scale_init)))
+        self.attention_version = attention_version
         self.attention_temperature = attention_temperature
+        if attention_version == 'v2':
+            if detail_ch % context_ch != 0:
+                raise ValueError(
+                    f'detail_ch ({detail_ch}) must be divisible by '
+                    f'context_ch ({context_ch}) for attention_version=v2'
+                )
+            self.head_reduce = nn.Conv2d(detail_ch, detail_ch, kernel_size=1,
+                                         bias=False)
+            self.channel_mix = nn.Conv2d(detail_ch, detail_ch, kernel_size=1,
+                                         bias=False)
+        else:
+            self.head_reduce = None
+            self.channel_mix = None
 
     def forward(self, x):
         detail = self.detail_branch(x)
         context = self.context_branch(x)
-        attn = CoarseToFineNet._dynamic_attention(
-            detail, context, temperature=self.attention_temperature)
+        if self.attention_version == 'v2':
+            attn = CoarseToFineNet._dynamic_attention_v2(
+                detail, context, self.head_reduce, self.channel_mix,
+                temperature=self.attention_temperature)
+        else:
+            attn = CoarseToFineNet._dynamic_attention(
+                detail, context, temperature=self.attention_temperature)
         attended = detail * attn
         return detail + self.attn_scale * attended
 
@@ -528,6 +606,7 @@ class CoarseToFineNetV3(nn.Module):
                 context_ch=stage_cfg['context_ch'],
                 detail_size=stage_cfg['detail_size'],
                 context_size=stage_cfg['context_size'],
+                attention_version=stage_cfg['attention_version'],
                 attention_scale_init=stage_cfg['attention_scale_init'],
                 attention_temperature=stage_cfg['attention_temperature'],
             ))

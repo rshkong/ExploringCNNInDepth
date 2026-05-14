@@ -1,0 +1,70 @@
+experiment_name: custom_cnn_v3
+seed: 42
+deterministic: false
+
+data:
+  root: ./data
+  image_size: 224
+  train_resize: [256, 256]
+  val_resize: 256
+  batch_size: 32
+  num_workers: 4
+  val_split: 0.2
+  augmentation:
+    random_resized_crop:
+      scale: [0.8, 1.0]
+    random_horizontal_flip: true
+    random_rotation: 10
+    color_jitter:
+      brightness: 0.2
+      contrast: 0.2
+    random_affine:
+      translate: [0.1, 0.1]
+
+model:
+  type: coarse_to_fine_v3
+  num_classes: 37
+  stem:
+    channels: 64
+    stride: 2
+  stages:
+    - conv_ch: 64
+      conv_blocks: 2
+      detail_ch: 64
+      context_ch: 8             # if use attn_v2, deatial_ch//context_ch 
+      detail_size: 56
+      context_size: 5
+      attention_version: v2
+      attention_scale_init: 1.0
+      attention_temperature: 2.0
+    - conv_ch: 128
+      conv_blocks: 2
+      detail_ch: 128
+      context_ch: 16
+      detail_size: 28
+      context_size: 5
+      attention_version: v2
+      attention_scale_init: 1.0
+      attention_temperature: 2.0
+    - conv_ch: 256
+      conv_blocks: 2
+      detail_ch: 256
+      context_ch: 16
+      detail_size: 14
+      context_size: 5
+      attention_version: v2
+      attention_scale_init: 1.0
+      attention_temperature: 2.0
+  head:
+    channels: 512
+    dropout: 0.5
+
+training:
+  epochs: 150
+  optimizer:
+    type: Adam
+    lr: 0.001
+    weight_decay: 0.0001
+  scheduler:
+    type: CosineAnnealingLR
+    T_max: 150
