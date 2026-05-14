@@ -56,8 +56,8 @@ class Trainer:
         self.writer.add_text('Config/yaml', f'```yaml\n{cfg_text}\n```', 0)
         self.writer.add_text('Model/summary', f'```\n{self.model}\n```', 0)
         self.writer.add_text('Run/id', self.run_id, 0)
-        self.writer.add_scalar('Params/total', total_params, 0)
-        self.writer.add_scalar('Params/trainable', trainable_params, 0)
+        self.writer.add_text('Params/total', str(total_params), 0)
+        self.writer.add_text('Params/trainable', str(trainable_params), 0)
 
     # ---- optimizer / scheduler factories ----
 

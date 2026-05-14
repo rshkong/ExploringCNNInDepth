@@ -35,9 +35,19 @@ model:
     - { out_features: 2048, dropout: 0.5 }
     - { out_features: 1024, dropout: 0.5 }
 
+# training:
+#   epochs: 150
+#   optimizer:
+#     type: Adam
+#     lr: 0.001
+#   scheduler: null
+
 training:
-  epochs: 30
+  epochs: 150
   optimizer:
     type: Adam
     lr: 0.001
-  scheduler: null
+    weight_decay: 0.0001
+  scheduler:
+    type: CosineAnnealingLR
+    T_max: 150

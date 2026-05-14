@@ -257,6 +257,16 @@ def _conv_bn_relu(in_ch, out_ch, kernel_size=3, stride=1, padding=1):
     )
 
 
+def _spatial_size(value, name):
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return tuple(value)
+    raise ValueError(f'{name} must be an int or [height, width], got {value}')
+
+
 class CoarseToFineNet(nn.Module):
     """Dual-branch network with per-channel dynamic spatial attention.
 
@@ -332,7 +342,7 @@ class CoarseToFineNet(nn.Module):
                 nn.init.constant_(m.bias, 0)
 
     @staticmethod
-    def _dynamic_attention(detail, context):
+    def _dynamic_attention(detail, context, temperature=2.0):
         """Per-channel spatial attention via sample-wise dynamic convolution.
 
         Args:
@@ -365,6 +375,11 @@ class CoarseToFineNet(nn.Module):
         # trim to match detail spatial size (when h or w is even)
         response = response[:, :, :H, :W]
         response = response.reshape(B, C_detail, H, W)
+        response = response - response.mean(dim=(-2, -1), keepdim=True)
+        response_std = response.std(dim=(-2, -1), keepdim=True,
+                                    unbiased=False)
+        response = response / response_std.clamp_min(1e-6)
+        response = response / temperature
 
         attn = F.softmax(response.flatten(2), dim=-1).reshape(B, C_detail, H, W)
         # Keep multiplicative gating near the original feature scale.
@@ -378,6 +393,174 @@ class CoarseToFineNet(nn.Module):
         attended = detail * attn
         out = self.refine_head(attended)
         return out
+
+
+#==============CoarseToFineNet V3 ==============
+
+class ResidualBasicBlock(nn.Module):
+    def __init__(self, in_ch, out_ch):
+        super().__init__()
+        self.conv1 = nn.Conv2d(in_ch, out_ch, kernel_size=3, padding=1,
+                               bias=False)
+        self.bn1 = nn.BatchNorm2d(out_ch)
+        self.conv2 = nn.Conv2d(out_ch, out_ch, kernel_size=3, padding=1,
+                               bias=False)
+        self.bn2 = nn.BatchNorm2d(out_ch)
+        self.relu = nn.ReLU(inplace=True)
+
+        if in_ch != out_ch:
+            self.shortcut = nn.Sequential(
+                nn.Conv2d(in_ch, out_ch, kernel_size=1, bias=False),
+                nn.BatchNorm2d(out_ch),
+            )
+        else:
+            self.shortcut = nn.Identity()
+
+    def forward(self, x):
+        residual = self.shortcut(x)
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        out = self.relu(out + residual)
+        return out
+
+
+class ResidualConvBlock(nn.Module):
+    """Stack of residual CNN blocks used as the CNN/MLP-like stage."""
+
+    def __init__(self, in_ch, out_ch, num_blocks=2):
+        super().__init__()
+        if num_blocks < 1:
+            raise ValueError('num_blocks must be >= 1')
+
+        layers = [ResidualBasicBlock(in_ch, out_ch)]
+        layers.extend(ResidualBasicBlock(out_ch, out_ch)
+                      for _ in range(num_blocks - 1))
+        self.blocks = nn.Sequential(*layers)
+
+    def forward(self, x):
+        return self.blocks(x)
+
+
+class ResidualDownsampleBranch(nn.Module):
+    """Two conv layers plus pooling, with a matching residual shortcut."""
+
+    def __init__(self, in_ch, out_ch, pool_kernel=2, pool_stride=2,
+                 pool_padding=0, output_size=None):
+        super().__init__()
+        self.main = nn.Sequential(
+            _conv_bn_relu(in_ch, out_ch),
+            _conv_bn_relu(out_ch, out_ch),
+            nn.MaxPool2d(pool_kernel, stride=pool_stride,
+                         padding=pool_padding),
+        )
+        self.shortcut_pool = nn.MaxPool2d(pool_kernel, stride=pool_stride,
+                                          padding=pool_padding)
+        if in_ch != out_ch:
+            self.shortcut_proj = nn.Sequential(
+                nn.Conv2d(in_ch, out_ch, kernel_size=1, bias=False),
+                nn.BatchNorm2d(out_ch),
+            )
+        else:
+            self.shortcut_proj = nn.Identity()
+        self.relu = nn.ReLU(inplace=True)
+        self.output_pool = (
+            nn.AdaptiveAvgPool2d(_spatial_size(output_size, 'output_size'))
+            if output_size is not None else nn.Identity()
+        )
+
+    def forward(self, x):
+        residual = self.shortcut_proj(self.shortcut_pool(x))
+        out = self.main(x)
+        return self.output_pool(self.relu(out + residual))
+
+
+class ConvAttnBlock(nn.Module):
+    """Residual detail/context branches followed by dynamic spatial attention."""
+
+    def __init__(self, in_ch, detail_ch, context_ch, detail_size, context_size,
+                 attention_scale_init=1.0, attention_temperature=2.0):
+        super().__init__()
+        self.detail_branch = ResidualDownsampleBranch(
+            in_ch, detail_ch, pool_kernel=2, pool_stride=2,
+            output_size=detail_size)
+        self.context_branch = ResidualDownsampleBranch(
+            in_ch, context_ch, pool_kernel=3, pool_stride=2, pool_padding=1,
+            output_size=context_size
+        )
+        self.attn_scale = nn.Parameter(
+            torch.tensor(float(attention_scale_init)))
+        self.attention_temperature = attention_temperature
+
+    def forward(self, x):
+        detail = self.detail_branch(x)
+        context = self.context_branch(x)
+        attn = CoarseToFineNet._dynamic_attention(
+            detail, context, temperature=self.attention_temperature)
+        attended = detail * attn
+        return detail + self.attn_scale * attended
+
+
+class CoarseToFineNetV3(nn.Module):
+    """Alternates residual ConvBlocks with coarse-to-fine ConvAttnBlocks."""
+
+    def __init__(self, cfg):
+        super().__init__()
+        stem_cfg = cfg['stem']
+        head_cfg = cfg['head']
+        stages_cfg = cfg['stages']
+        stem_ch = stem_cfg['channels']
+
+        self.stem = nn.Sequential(
+            _conv_bn_relu(3, stem_ch, 3,
+                          stride=stem_cfg.get('stride', 2), padding=1),
+            ResidualBasicBlock(stem_ch, stem_ch),
+        )
+
+        stages = []
+        in_ch = stem_ch
+        for stage_cfg in stages_cfg:
+            conv_ch = stage_cfg['conv_ch']
+            stages.append(ResidualConvBlock(
+                in_ch, conv_ch, stage_cfg['conv_blocks']))
+            stages.append(ConvAttnBlock(
+                conv_ch,
+                detail_ch=stage_cfg['detail_ch'],
+                context_ch=stage_cfg['context_ch'],
+                detail_size=stage_cfg['detail_size'],
+                context_size=stage_cfg['context_size'],
+                attention_scale_init=stage_cfg['attention_scale_init'],
+                attention_temperature=stage_cfg['attention_temperature'],
+            ))
+            in_ch = stage_cfg['detail_ch']
+        self.stages = nn.Sequential(*stages)
+
+        self.head = nn.Sequential(
+            _conv_bn_relu(in_ch, head_cfg['channels'], kernel_size=1,
+                          padding=0),
+            nn.AdaptiveAvgPool2d(1),
+            nn.Flatten(),
+            nn.Dropout(head_cfg['dropout']),
+            nn.Linear(head_cfg['channels'], cfg['num_classes']),
+        )
+
+        self._init_weights()
+
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode='fan_out',
+                                        nonlinearity='relu')
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.constant_(m.weight, 1)
+                nn.init.constant_(m.bias, 0)
+            elif isinstance(m, nn.Linear):
+                nn.init.kaiming_normal_(m.weight)
+                nn.init.constant_(m.bias, 0)
+
+    def forward(self, x):
+        x = self.stem(x)
+        x = self.stages(x)
+        return self.head(x)
 
 
 #===================Transfer Learning =================
@@ -419,6 +602,9 @@ def build_model(config):
 
     if cfg['type'] == 'coarse_to_fine':
         return CoarseToFineNet(cfg)
+
+    if cfg['type'] == 'coarse_to_fine_v3':
+        return CoarseToFineNetV3(cfg)
 
     if cfg['type'] == 'transfer':
         name = cfg['backbone']

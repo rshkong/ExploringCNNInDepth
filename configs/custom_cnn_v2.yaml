@@ -32,11 +32,11 @@ model:
   dropout: 0.5
 
 training:
-  epochs: 30
+  epochs: 150
   optimizer:
     type: Adam
     lr: 0.001
     weight_decay: 0.0001
   scheduler:
     type: CosineAnnealingLR
-    T_max: 30
+    T_max: 150
