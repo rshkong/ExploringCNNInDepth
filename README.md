@@ -4,7 +4,6 @@ PyTorch coursework code for Oxford-IIIT Pet image classification. The project tr
 
 - a custom CNN from scratch;
 - a ResNet18 transfer-learning model;
-- a PyramidNet model adapted to 224x224 Oxford-IIIT Pet inputs and 37 classes.
 
 ## Setup
 
@@ -17,7 +16,6 @@ pip install -r requirements.txt
 ```bash
 python train.py --config configs/custom_cnn_v3.yaml
 python train.py --config configs/resnet18_transfer.yaml
-python train.py --config configs/pyramidnet.yaml
 ```
 ### Available model config:
 - `custom_cnn.yaml`: a vgg like cnn
